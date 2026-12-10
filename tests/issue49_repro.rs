@@ -79,6 +79,7 @@ fn restore_with_storage_ref() -> KafkaRestore {
             include_original_offset_header: true,
             strip_offset_headers: false,
             header_preflight: Default::default(),
+            hourly_folders: None,
         },
         status: None,
     }

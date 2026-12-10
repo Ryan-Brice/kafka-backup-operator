@@ -151,6 +151,11 @@ pub struct KafkaRestoreSpec {
     /// scans; `skip` never scans and turns preflight errors into warnings.
     #[serde(default)]
     pub header_preflight: HeaderPreflightPolicy,
+
+    /// Override archive layout detection: true selects hourly folders and
+    /// false selects a flat manifest. Omit to detect from the selected backup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hourly_folders: Option<bool>,
 }
 
 /// Header preflight mode for a restore

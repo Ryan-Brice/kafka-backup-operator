@@ -454,6 +454,8 @@ fn to_core_backup_options(resolved: &ResolvedBackupConfig) -> BackupOptions {
         retention: None,
         circuit_breaker: to_core_circuit_breaker(resolved.circuit_breaker.as_ref()),
         shutdown_grace_secs: BackupOptions::default().shutdown_grace_secs,
+        hourly_folders: resolved.hourly_folders,
+        max_save_age_secs: resolved.max_save_age_secs,
     }
 }
 
@@ -606,6 +608,7 @@ fn to_core_restore_options(resolved: &ResolvedRestoreConfig) -> RestoreOptions {
         record_filter_fingerprint: None,
         record_transform: None,
         circuit_breaker: to_core_circuit_breaker(resolved.circuit_breaker.as_ref()),
+        hourly_folders: resolved.hourly_folders,
     }
 }
 

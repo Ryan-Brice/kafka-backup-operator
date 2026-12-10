@@ -75,6 +75,8 @@ pub struct ResolvedRestoreConfig {
     pub strip_offset_headers: bool,
     /// Phase 1 header preflight mode
     pub header_preflight: HeaderPreflightPolicy,
+    /// Hourly folder organization
+    pub hourly_folders: bool,
 }
 
 /// Resolved backup source
@@ -261,6 +263,7 @@ pub async fn build_restore_config(
         include_original_offset_header: restore.spec.include_original_offset_header,
         strip_offset_headers: restore.spec.strip_offset_headers,
         header_preflight: restore.spec.header_preflight,
+        hourly_folders: restore.spec.hourly_folders.unwrap_or_default(),
     })
 }
 

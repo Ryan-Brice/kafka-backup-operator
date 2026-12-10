@@ -140,6 +140,7 @@ fn struct_literal_fields_are_present() {
         include_original_offset_header: false,
         strip_offset_headers: true,
         header_preflight: Default::default(),
+        hourly_folders: None,
     };
     assert!(spec.strip_offset_headers && !spec.include_original_offset_header);
 }

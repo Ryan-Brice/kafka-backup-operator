@@ -45,6 +45,7 @@ fn restore_spec() -> KafkaRestoreSpec {
         include_original_offset_header: true,
         strip_offset_headers: false,
         header_preflight: Default::default(),
+        hourly_folders: None,
     }
 }
 

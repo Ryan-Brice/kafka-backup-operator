@@ -134,6 +134,16 @@ pub struct KafkaBackupSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retention: Option<RetentionSpec>,
 
+    /// Store backup data in hourly UTC folders. A one-shot backup requires
+    /// stopAtCurrentOffsets and writes a full snapshot in a .full folder.
+    #[serde(default)]
+    pub hourly_folders: bool,
+
+    /// Fail the backup run if no manifest save succeeds within this many seconds.
+    /// Omit to disable the watchdog.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_save_age_secs: Option<u64>,
+
     /// Suspend backups (useful for maintenance)
     #[serde(default)]
     pub suspend: bool,
@@ -251,13 +261,9 @@ pub struct KafkaConnectionSpec {
     #[serde(default = "default_connections_per_broker")]
     pub connections_per_broker: usize,
 
-    /// Produce API version to send, 7 or 8 (unset: 8). Only Produce requests follow it, so it
-    /// matters for `KafkaRestore`; the other resources accept and ignore it. The client does not
-    /// negotiate API versions yet (`ApiVersions`), so set it for a target broker whose maximum is
-    /// lower: Redpanda advertises Produce 0..7 and drops the connection on 8, which surfaces as
-    /// `early eof` on every topic. Versions 7 and 8 send the same request (8 only adds per-record
-    /// error detail to the response). Versions below 7 are rejected: every batch the client
-    /// produces is zstd-compressed, which brokers accept from Produce version 7.
+    /// Pin the Produce API version to 7 or 8. When unset, core negotiates with
+    /// the broker, including older Redpanda releases. Only Produce requests use
+    /// this override.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 7, max = 8))]
     pub produce_api_version: Option<i16>,

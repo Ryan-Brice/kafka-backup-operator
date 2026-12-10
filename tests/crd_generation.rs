@@ -105,6 +105,14 @@ fn generated_crd_schemas_avoid_unsupported_kubernetes_keywords() {
             .unwrap();
         let spec = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]
             ["properties"];
+        assert_eq!(spec["hourlyFolders"]["type"], "boolean");
+        if kind == "KafkaBackup" {
+            assert_eq!(spec["hourlyFolders"]["default"], false);
+            assert_eq!(spec["maxSaveAgeSecs"]["type"], "integer");
+        } else {
+            assert!(spec["hourlyFolders"].get("default").is_none());
+            assert_eq!(spec["hourlyFolders"]["nullable"], true);
+        }
         for field in ["tls", "connection", options] {
             let schema = &spec["schemaRegistry"]["properties"][field];
             assert_eq!(schema["type"], "object", "{kind}.{field}");

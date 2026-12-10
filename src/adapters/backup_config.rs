@@ -45,6 +45,10 @@ pub struct ResolvedBackupConfig {
     pub metrics: Option<ResolvedMetricsConfig>,
     /// Backup segment and mode settings
     pub backup_options: ResolvedBackupOptionsConfig,
+    /// Hourly folder organization
+    pub hourly_folders: bool,
+    /// Maximum save age in seconds
+    pub max_save_age_secs: Option<u64>,
 }
 
 /// Resolved Kafka cluster configuration with credentials
@@ -273,6 +277,8 @@ pub async fn build_backup_config(
         circuit_breaker,
         metrics,
         backup_options,
+        hourly_folders: backup.spec.hourly_folders,
+        max_save_age_secs: backup.spec.max_save_age_secs,
     })
 }
 

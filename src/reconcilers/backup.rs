@@ -125,6 +125,13 @@ pub fn validate(backup: &KafkaBackup) -> Result<()> {
         ));
     }
 
+    if backup.spec.hourly_folders && !backup.spec.continuous && !backup.spec.stop_at_current_offsets
+    {
+        return Err(Error::validation(
+            "hourlyFolders requires continuous or stopAtCurrentOffsets",
+        ));
+    }
+
     if let Some(rate_limiting) = &backup.spec.rate_limiting {
         if rate_limiting.max_concurrent_partitions == 0 {
             return Err(Error::validation(
@@ -351,13 +358,14 @@ fn should_run_backup(backup: &KafkaBackup, schedule: &Schedule, now: DateTime<Ut
 /// The engine resumes from `{backup_id}/offsets.db` and merges into
 /// `{backup_id}/manifest.json`, so this is exactly the set of backups that
 /// must keep one backup ID across runs (issue #94): checkpointing is on and
-/// the backup is not continuous. A continuous backup is a single long-running
-/// engine that tracks offsets itself; each (re)start is a new backup set.
+/// the backup is neither continuous nor a staged full snapshot. A continuous
+/// backup tracks offsets itself; each (re)start is a new backup set.
 /// This is the same predicate core uses for its incremental one-shot mode
 /// (`offset_storage` set and `continuous: false`) and the one the Strimzi
 /// operator applies.
 pub fn is_incremental(backup: &KafkaBackup) -> bool {
     !backup.spec.continuous
+        && !backup.spec.hourly_folders
         && backup
             .spec
             .checkpoint

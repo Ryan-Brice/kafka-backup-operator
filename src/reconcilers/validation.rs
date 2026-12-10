@@ -526,12 +526,22 @@ async fn execute_validation_internal(
 
     // Load backup manifest from storage
     let manifest_key = format!("{}/manifest.json", backup_id);
-    let manifest_data = storage_backend.get(&manifest_key).await.map_err(|e| {
-        Error::Core(format!(
-            "Failed to load backup manifest for '{}': {}",
-            backup_id, e
-        ))
-    })?;
+    let manifest_data =
+        kafka_backup_core::storage::get_if_exists(storage_backend.as_ref(), &manifest_key)
+            .await
+            .map_err(|e| {
+                Error::core(format!("Failed to load backup manifest for '{backup_id}': {e}"))
+            })?;
+    let Some(manifest_data) = manifest_data else {
+        if super::archive::has_hourly_folders(storage_backend.as_ref(), &backup_id).await? {
+            return Err(Error::validation(
+                "KafkaBackupValidation requires a flat backup; hourly folder validation and evidence are not supported",
+            ));
+        }
+        return Err(Error::BackupNotFound(format!(
+            "Failed to load backup manifest for '{backup_id}': '{manifest_key}' not found"
+        )));
+    };
     let manifest: kafka_backup_core::manifest::BackupManifest =
         serde_json::from_slice(&manifest_data)
             .map_err(|e| Error::Core(format!("Failed to parse backup manifest: {}", e)))?;

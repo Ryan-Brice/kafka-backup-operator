@@ -6,6 +6,7 @@
 //! - Executing backup/restore/reset operations
 //! - Updating resource status
 
+mod archive;
 pub mod backup;
 pub mod offset_reset;
 pub mod offset_rollback;

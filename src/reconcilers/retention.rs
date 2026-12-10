@@ -4,7 +4,7 @@
 //! segments from a manifest because that can create PITR gaps that are hard to
 //! detect during restore.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -267,7 +267,7 @@ async fn discover_backup_sets(
         .await
         .map_err(|e| Error::storage(format!("Failed to list backup storage: {}", e)))?;
 
-    let mut backup_sets = Vec::new();
+    let mut manifests = BTreeMap::<String, i64>::new();
 
     for manifest_key in keys.iter().filter(|key| key.ends_with("/manifest.json")) {
         let data = match backend.get(manifest_key).await {
@@ -295,8 +295,24 @@ async fn discover_backup_sets(
             continue;
         }
 
-        let prefix = format!("{}/", manifest.backup_id);
-        let offset_db = format!("{}-offsets.db", manifest.backup_id);
+        let expected_key = match &manifest.folder {
+            Some(folder) => format!("{}/{folder}/manifest.json", manifest.backup_id),
+            None => format!("{}/manifest.json", manifest.backup_id),
+        };
+        if *manifest_key != expected_key {
+            warn!(key = %manifest_key, %expected_key, "Skipping misplaced backup manifest");
+            continue;
+        }
+        manifests
+            .entry(manifest.backup_id)
+            .and_modify(|created_at| *created_at = (*created_at).min(manifest.created_at))
+            .or_insert(manifest.created_at);
+    }
+
+    let mut backup_sets = Vec::with_capacity(manifests.len());
+    for (backup_id, created_at) in manifests {
+        let prefix = format!("{backup_id}/");
+        let offset_db = format!("{backup_id}-offsets.db");
         let set_keys: Vec<String> = keys
             .iter()
             .filter(|key| key.starts_with(&prefix) || *key == &offset_db)
@@ -316,8 +332,8 @@ async fn discover_backup_sets(
         }
 
         backup_sets.push(BackupSet {
-            backup_id: manifest.backup_id,
-            created_at: manifest.created_at,
+            backup_id,
+            created_at,
             keys: set_keys,
             bytes,
         });
@@ -409,6 +425,9 @@ mod tests {
             partitions: Vec::new(),
             source_replication_factor: None,
             configurations: Default::default(),
+            topic_id: None,
+            first_seen: None,
+            deleted_at: None,
         });
 
         fs::write(
@@ -661,6 +680,48 @@ mod tests {
             .path()
             .join("demo-20260103-000000/manifest.json")
             .exists());
+    }
+
+    #[tokio::test]
+    async fn retention_counts_hourly_folders_as_one_set_and_protects_the_current_chain() {
+        let dir = tempdir().unwrap();
+        let expired = "demo-20260101-000000";
+        let current = "demo-20260102-000000";
+        let kept = "demo-20260103-000000";
+        write_backup_set(dir.path(), kept, 5);
+        for (id, created) in [(expired, 1), (current, 2)] {
+            for (folder, time) in [
+                ("2026-01-01-00-00-00.full", created),
+                ("2026-01-01-01-00-00", created + 10),
+            ] {
+                let path = dir.path().join(id).join(folder);
+                fs::create_dir_all(&path).unwrap();
+                let mut manifest = BackupManifest::new(id.to_string());
+                manifest.folder = Some(folder.to_string());
+                manifest.created_at = time;
+                fs::write(
+                    path.join("manifest.json"),
+                    serde_json::to_vec(&manifest).unwrap(),
+                )
+                .unwrap();
+            }
+            fs::write(dir.path().join(id).join("folders.json"), b"[]").unwrap();
+        }
+
+        let report = apply_retention(
+            "demo",
+            Some(&retention(None, Some(1))),
+            &local_storage(dir.path()),
+            Some(current),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(report.inspected_backups, 3);
+        assert_eq!(report.deleted_backups, 1);
+        assert!(!dir.path().join(expired).exists());
+        assert!(dir.path().join(current).join("folders.json").exists());
+        assert!(dir.path().join(kept).join("manifest.json").exists());
     }
 
     #[tokio::test]

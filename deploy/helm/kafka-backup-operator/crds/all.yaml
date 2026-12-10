@@ -291,6 +291,12 @@ spec:
                 items:
                   type: string
                 type: array
+              hourlyFolders:
+                default: false
+                description: |-
+                  Store backup data in hourly UTC folders. A one-shot backup requires
+                  stopAtCurrentOffsets and writes a full snapshot in a .full folder.
+                type: boolean
               includeOffsetHeaders:
                 default: true
                 description: |-
@@ -356,13 +362,9 @@ spec:
                         type: integer
                       produceApiVersion:
                         description: |-
-                          Produce API version to send, 7 or 8 (unset: 8). Only Produce requests follow it, so it
-                          matters for `KafkaRestore`; the other resources accept and ignore it. The client does not
-                          negotiate API versions yet (`ApiVersions`), so set it for a target broker whose maximum is
-                          lower: Redpanda advertises Produce 0..7 and drops the connection on 8, which surfaces as
-                          `early eof` on every topic. Versions 7 and 8 send the same request (8 only adds per-record
-                          error detail to the response). Versions below 7 are rejected: every batch the client
-                          produces is zstd-compressed, which brokers accept from Produce version 7.
+                          Pin the Produce API version to 7 or 8. When unset, core negotiates with
+                          the broker, including older Redpanda releases. Only Produce requests use
+                          this override.
                         format: int16
                         maximum: 8.0
                         minimum: 7.0
@@ -453,6 +455,14 @@ spec:
                 x-kubernetes-validations:
                 - message: securityProtocol OAUTHBEARER requires kafkaCluster.oauth
                   rule: "!has(self.securityProtocol) || self.securityProtocol.lowerAscii() != 'oauthbearer' || has(self.oauth)"
+              maxSaveAgeSecs:
+                description: |-
+                  Fail the backup run if no manifest save succeeds within this many seconds.
+                  Omit to disable the watchdog.
+                format: uint64
+                minimum: 0.0
+                nullable: true
+                type: integer
               metrics:
                 description: Metrics configuration
                 nullable: true
@@ -1711,6 +1721,12 @@ spec:
                 - full
                 - skip
                 type: string
+              hourlyFolders:
+                description: |-
+                  Override archive layout detection: true selects hourly folders and
+                  false selects a flat manifest. Omit to detect from the selected backup.
+                nullable: true
+                type: boolean
               includeOriginalOffsetHeader:
                 default: true
                 description: |-
@@ -1776,13 +1792,9 @@ spec:
                         type: integer
                       produceApiVersion:
                         description: |-
-                          Produce API version to send, 7 or 8 (unset: 8). Only Produce requests follow it, so it
-                          matters for `KafkaRestore`; the other resources accept and ignore it. The client does not
-                          negotiate API versions yet (`ApiVersions`), so set it for a target broker whose maximum is
-                          lower: Redpanda advertises Produce 0..7 and drops the connection on 8, which surfaces as
-                          `early eof` on every topic. Versions 7 and 8 send the same request (8 only adds per-record
-                          error detail to the response). Versions below 7 are rejected: every batch the client
-                          produces is zstd-compressed, which brokers accept from Produce version 7.
+                          Pin the Produce API version to 7 or 8. When unset, core negotiates with
+                          the broker, including older Redpanda releases. Only Produce requests use
+                          this override.
                         format: int16
                         maximum: 8.0
                         minimum: 7.0
@@ -2814,13 +2826,9 @@ spec:
                         type: integer
                       produceApiVersion:
                         description: |-
-                          Produce API version to send, 7 or 8 (unset: 8). Only Produce requests follow it, so it
-                          matters for `KafkaRestore`; the other resources accept and ignore it. The client does not
-                          negotiate API versions yet (`ApiVersions`), so set it for a target broker whose maximum is
-                          lower: Redpanda advertises Produce 0..7 and drops the connection on 8, which surfaces as
-                          `early eof` on every topic. Versions 7 and 8 send the same request (8 only adds per-record
-                          error detail to the response). Versions below 7 are rejected: every batch the client
-                          produces is zstd-compressed, which brokers accept from Produce version 7.
+                          Pin the Produce API version to 7 or 8. When unset, core negotiates with
+                          the broker, including older Redpanda releases. Only Produce requests use
+                          this override.
                         format: int16
                         maximum: 8.0
                         minimum: 7.0
@@ -3306,13 +3314,9 @@ spec:
                         type: integer
                       produceApiVersion:
                         description: |-
-                          Produce API version to send, 7 or 8 (unset: 8). Only Produce requests follow it, so it
-                          matters for `KafkaRestore`; the other resources accept and ignore it. The client does not
-                          negotiate API versions yet (`ApiVersions`), so set it for a target broker whose maximum is
-                          lower: Redpanda advertises Produce 0..7 and drops the connection on 8, which surfaces as
-                          `early eof` on every topic. Versions 7 and 8 send the same request (8 only adds per-record
-                          error detail to the response). Versions below 7 are rejected: every batch the client
-                          produces is zstd-compressed, which brokers accept from Produce version 7.
+                          Pin the Produce API version to 7 or 8. When unset, core negotiates with
+                          the broker, including older Redpanda releases. Only Produce requests use
+                          this override.
                         format: int16
                         maximum: 8.0
                         minimum: 7.0
@@ -4347,13 +4351,9 @@ spec:
                         type: integer
                       produceApiVersion:
                         description: |-
-                          Produce API version to send, 7 or 8 (unset: 8). Only Produce requests follow it, so it
-                          matters for `KafkaRestore`; the other resources accept and ignore it. The client does not
-                          negotiate API versions yet (`ApiVersions`), so set it for a target broker whose maximum is
-                          lower: Redpanda advertises Produce 0..7 and drops the connection on 8, which surfaces as
-                          `early eof` on every topic. Versions 7 and 8 send the same request (8 only adds per-record
-                          error detail to the response). Versions below 7 are rejected: every batch the client
-                          produces is zstd-compressed, which brokers accept from Produce version 7.
+                          Pin the Produce API version to 7 or 8. When unset, core negotiates with
+                          the broker, including older Redpanda releases. Only Produce requests use
+                          this override.
                         format: int16
                         maximum: 8.0
                         minimum: 7.0

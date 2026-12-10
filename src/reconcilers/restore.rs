@@ -35,7 +35,7 @@ use crate::reconcilers::runs::{self, RunningState};
 const KIND: &str = "KafkaRestore";
 
 pub(super) async fn restore_registry_before_records(config: &mut Config) -> Result<()> {
-    let route = super::registry_restore::route(config)?;
+    let route = registry_route(config)?;
     if route.confluent || route.neutral.is_some() {
         super::registry_restore::preflight_kafka(config).await?;
     }
@@ -47,6 +47,21 @@ pub(super) async fn restore_registry_before_records(config: &mut Config) -> Resu
         super::registry_restore::execute(config, prepared).await?;
     }
     Ok(())
+}
+
+fn registry_route(config: &Config) -> Result<super::registry_restore::Route> {
+    let route = super::registry_restore::route(config)?;
+    if route.neutral.is_some()
+        && config
+            .restore
+            .as_ref()
+            .is_some_and(|options| options.hourly_folders)
+    {
+        return Err(Error::config(
+            "Apicurio and cross-provider registry restore require a flat backup; core cannot preflight registry records across hourly folders",
+        ));
+    }
+    Ok(route)
 }
 
 async fn restore_confluent_before_records(config: &mut Config) -> Result<()> {
@@ -243,7 +258,13 @@ pub async fn execute(restore: &KafkaRestore, client: &Client, namespace: &str) -
     // Check if this is a dry run
     if restore_is_dry_run(&restore.spec) {
         info!(name = %name, "Dry run mode - validating restore parameters");
-        return execute_dry_run(restore, client, namespace).await;
+        return match execute_dry_run(restore, client, namespace).await {
+            Ok(action) => Ok(action),
+            Err(error) => {
+                update_status_failed(restore, client, namespace, &error.to_string()).await?;
+                Ok(Action::await_change())
+            }
+        };
     }
 
     // Update status to Running
@@ -371,7 +392,7 @@ async fn execute_dry_run(
     let name = restore.name_any();
     let api: Api<KafkaRestore> = Api::namespaced(client.clone(), namespace);
 
-    if restore.spec.kafka_cluster.oauth.is_some() {
+    if !restore.spec.dry_run && restore.spec.kafka_cluster.oauth.is_some() {
         let kafka = crate::adapters::build_kafka_config(
             &restore.spec.kafka_cluster,
             restore.spec.oauth.as_ref(),
@@ -383,19 +404,36 @@ async fn execute_dry_run(
             .map_err(|e| Error::config(e.to_string()))?;
     }
 
-    let apicurio = crate::adapters::apicurio_registry::resolve_apicurio(
-        restore.spec.apicurio_registry.as_ref(),
-        None,
-    )
-    .await?;
-    let resolved = resolve_restore_registry(&restore.spec).await?;
-    if let Some(resolved) = &resolved {
-        resolved
-            .registry
-            .validate()
-            .map_err(|e| Error::config(e.to_string()))?;
-    }
-    if resolved.is_some() || apicurio.is_some() || restore.spec.registry_restore.is_some() {
+    if restore.spec.dry_run {
+        let (config, _tls) = prepare_core_restore(restore, client, namespace).await?;
+        registry_route(&config)?;
+        let report = RestoreEngine::new(config)
+            .map_err(|error| Error::core(format!("Cannot create dry run: {error}")))?
+            .dry_run()
+            .await
+            .map_err(|error| Error::core(format!("Restore dry run failed: {error}")))?;
+        for warning in report.warnings {
+            warn!(%name, %warning, "Restore dry run warning");
+        }
+        if !report.valid {
+            return Err(Error::core(format!(
+                "Restore dry run failed: {}",
+                report.errors.join("; ")
+            )));
+        }
+    } else {
+        let apicurio = crate::adapters::apicurio_registry::resolve_apicurio(
+            restore.spec.apicurio_registry.as_ref(),
+            None,
+        )
+        .await?;
+        let resolved = resolve_restore_registry(&restore.spec).await?;
+        if let Some(resolved) = &resolved {
+            resolved
+                .registry
+                .validate()
+                .map_err(|e| Error::config(e.to_string()))?;
+        }
         let mut config = Config {
             mode: kafka_backup_core::config::Mode::Restore,
             backup_id: String::new(),
@@ -415,12 +453,8 @@ async fn execute_dry_run(
         };
         crate::adapters::configure_auth(&mut config, None, resolved.as_ref())
             .map_err(|e| Error::config(e.to_string()))?;
-        super::registry_restore::route(&config)?;
+        registry_route(&config)?;
     }
-
-    // TODO: Validate backup exists and is accessible
-    // TODO: Validate target cluster is reachable
-    // TODO: Validate topics can be created/written to
 
     let status = json!({
         "status": {
@@ -454,18 +488,17 @@ struct RestoreResult {
     offset_mapping_path: Option<String>,
 }
 
-/// Execute the actual restore using kafka-backup-core library
-async fn execute_restore_internal(
+async fn prepare_core_restore(
     restore: &KafkaRestore,
     client: &Client,
     namespace: &str,
-) -> Result<RestoreResult> {
+) -> Result<(Config, Option<TlsFileManager>)> {
     let name = restore.name_any();
 
     info!(name = %name, "Building restore configuration");
 
     // 1. Build resolved configuration from CRD spec
-    let resolved_config = build_restore_config(restore, client, namespace).await?;
+    let mut resolved_config = build_restore_config(restore, client, namespace).await?;
 
     // 2. Resolve the backup source to get storage config and backup ID
     let (backup_id, storage) =
@@ -478,18 +511,41 @@ async fn execute_restore_internal(
         "Starting restore engine"
     );
 
+    let storage_config = crate::adapters::to_core_storage_config(&storage);
+    let archive = kafka_backup_core::storage::create_backend(&storage_config)
+        .map_err(|error| Error::storage(format!("Cannot open backup storage: {error}")))?;
+    resolved_config.hourly_folders = super::archive::resolve_hourly_folders(
+        archive.as_ref(),
+        &backup_id,
+        restore.spec.hourly_folders,
+    )
+    .await?;
+
     // 2b. Create TLS file manager if TLS is configured
-    let tls_manager = if let Some(tls) = &resolved_config.kafka.tls {
-        let tls_dir = default_tls_dir("KafkaRestore", namespace, &name);
-        Some(TlsFileManager::new(tls, &tls_dir)?)
-    } else {
-        None
-    };
+    let tls_manager = resolved_config
+        .kafka
+        .tls
+        .as_ref()
+        .map(|tls| TlsFileManager::new(tls, &default_tls_dir(KIND, namespace, &name)))
+        .transpose()?;
 
     // 3. Convert to kafka-backup-core Config
-    let mut core_config =
+    let config =
         to_core_restore_config(&resolved_config, &backup_id, &storage, tls_manager.as_ref())
-            .map_err(|e| Error::Core(format!("Failed to build core config: {}", e)))?;
+            .map_err(|error| Error::core(format!("Failed to build core config: {error}")))?;
+    Ok((config, tls_manager))
+}
+
+/// Execute the actual restore using kafka-backup-core library
+async fn execute_restore_internal(
+    restore: &KafkaRestore,
+    client: &Client,
+    namespace: &str,
+) -> Result<RestoreResult> {
+    let name = restore.name_any();
+    let (mut core_config, _tls) = prepare_core_restore(restore, client, namespace).await?;
+    let backup_id = core_config.backup_id.clone();
+    info!(%name, %backup_id, "Starting restore engine");
 
     let offset_mapping_path = core_config
         .restore
@@ -704,6 +760,7 @@ mod registry_tests {
                 covered_end_offset: None,
                 control_records_skipped: 0,
                 aborted_records_dropped: 0,
+                restore_from_offset: None,
             });
         std::fs::write(
             root.join("test/manifest.json"),

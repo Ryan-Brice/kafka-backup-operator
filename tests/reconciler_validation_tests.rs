@@ -85,6 +85,8 @@ fn valid_backup_spec() -> KafkaBackupSpec {
         rate_limiting: None,
         circuit_breaker: None,
         retention: None,
+        hourly_folders: false,
+        max_save_age_secs: None,
         suspend: false,
         metrics: None,
     }
@@ -106,6 +108,22 @@ fn backup_valid_spec_passes_validation() {
         panic!("Validation failed unexpectedly: {:?}", e);
     }
     assert!(result.is_ok());
+}
+
+#[test]
+fn hourly_one_shot_requires_a_bounded_full_snapshot() {
+    let mut spec = valid_backup_spec();
+    spec.hourly_folders = true;
+    let mut resource = create_backup(spec);
+    let error = backup::validate(&resource).unwrap_err();
+    assert!(error.to_string().contains("stopAtCurrentOffsets"));
+
+    resource.spec.stop_at_current_offsets = true;
+    assert!(backup::validate(&resource).is_ok());
+
+    resource.spec.stop_at_current_offsets = false;
+    resource.spec.continuous = true;
+    assert!(backup::validate(&resource).is_ok());
 }
 
 #[test]
@@ -603,6 +621,7 @@ fn valid_restore_spec() -> KafkaRestoreSpec {
         include_original_offset_header: true,
         strip_offset_headers: false,
         header_preflight: Default::default(),
+        hourly_folders: None,
     }
 }
 

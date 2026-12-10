@@ -110,3 +110,15 @@ async fn full_scheduled_runs_keep_a_timestamped_backup_set_per_run() {
         .expect("core config");
     assert_eq!(config.backup_id, "incremental-hourly-20261102-050000");
 }
+
+#[test]
+fn staged_full_snapshot_starts_a_new_set_even_with_checkpointing_enabled() {
+    let backup = scheduled_backup(json!({
+        "hourlyFolders": true,
+        "checkpoint": {"enabled": true},
+    }));
+    let first = Utc.with_ymd_and_hms(2026, 11, 2, 4, 0, 0).unwrap();
+    let second = Utc.with_ymd_and_hms(2026, 11, 2, 5, 0, 0).unwrap();
+    assert!(!is_incremental(&backup));
+    assert_ne!(backup_id_for(&backup, first), backup_id_for(&backup, second));
+}
